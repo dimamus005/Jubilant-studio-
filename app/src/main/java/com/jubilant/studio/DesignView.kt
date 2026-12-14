@@ -3,12 +3,17 @@ package com.jubilant.studio
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -20,8 +25,59 @@ data class Shape(
     var w: Float,
     var h: Float,
     var color: Int,
-    var alpha: Int = 255
+    var alpha: Int = 255,
+    var curve: Float = 0f
 )
+
+object ShapePaths {
+    // kinds: 0 rectangle, 1 circle, 2 triangle, 3 diamond, 4 star, 5 hexagon,
+    // 6 arrow, 7 heart, 8 cross, 9 semicircle
+    fun build(kind: Int, x: Float, y: Float, w: Float, h: Float, path: Path) {
+        path.reset()
+        fun pts(vararg a: Float) {
+            for (i in a.indices step 2) {
+                val px = x + a[i] * w
+                val py = y + a[i + 1] * h
+                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+        }
+        when (kind) {
+            0 -> pts(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+            1 -> path.addOval(RectF(x, y, x + w, y + h), Path.Direction.CW)
+            2 -> pts(.5f, 0f, 1f, 1f, 0f, 1f)
+            3 -> pts(.5f, 0f, 1f, .5f, .5f, 1f, 0f, .5f)
+            4 -> {
+                for (i in 0 until 10) {
+                    val a = Math.toRadians((-90 + i * 36).toDouble())
+                    val r = if (i % 2 == 0) 0.5 else 0.2
+                    val px = x + (0.5 + cos(a) * r).toFloat() * w
+                    val py = y + (0.5 + sin(a) * r).toFloat() * h
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+            }
+            5 -> pts(.25f, 0f, .75f, 0f, 1f, .5f, .75f, 1f, .25f, 1f, 0f, .5f)
+            6 -> pts(0f, .3f, .6f, .3f, .6f, 0f, 1f, .5f, .6f, 1f, .6f, .7f, 0f, .7f)
+            7 -> {
+                path.moveTo(x + .5f * w, y + .95f * h)
+                path.cubicTo(x + .1f * w, y + .65f * h, x, y + .4f * h, x, y + .25f * h)
+                path.cubicTo(x, y + .08f * h, x + .15f * w, y, x + .3f * w, y)
+                path.cubicTo(x + .4f * w, y, x + .47f * w, y + .06f * h, x + .5f * w, y + .15f * h)
+                path.cubicTo(x + .53f * w, y + .06f * h, x + .6f * w, y, x + .7f * w, y)
+                path.cubicTo(x + .85f * w, y, x + w, y + .08f * h, x + w, y + .25f * h)
+                path.cubicTo(x + w, y + .4f * h, x + .9f * w, y + .65f * h, x + .5f * w, y + .95f * h)
+                path.close()
+            }
+            8 -> pts(.35f, 0f, .65f, 0f, .65f, .35f, 1f, .35f, 1f, .65f, .65f, .65f, .65f, 1f, .35f, 1f, .35f, .65f, 0f, .65f, 0f, .35f, .35f, .35f)
+            9 -> {
+                path.moveTo(x, y + h)
+                path.arcTo(RectF(x, y, x + w, y + 2f * h), 180f, 180f)
+                path.close()
+            }
+        }
+    }
+}
 
 class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(ctx) {
     private var shapes = ArrayList<Shape>()
@@ -99,7 +155,7 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
 
     fun add(kind: Int) {
         val z = minOf(bw, bh) * 0.3f
-        val sh = Shape(kind, (bw - z) / 2f, (bh - z) / 2f, z, z, if (kind == 2) gold else black)
+        val sh = Shape(kind, (bw - z) / 2f, (bh - z) / 2f, z, z, if (kind == 1) gold else black)
         shapes.add(sh)
         sel = sh
         snap()
@@ -146,11 +202,17 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         }
     }
 
-    fun setColor(c: Int) {
+    fun color(): Int = sel?.color ?: gold
+
+    fun setColorLive(c: Int) {
         val q = sel ?: return
         q.color = c
-        snap()
         invalidate()
+    }
+
+    fun setColor(c: Int) {
+        setColorLive(c)
+        snap()
     }
 
     fun setOpacity(a: Int) {
@@ -160,6 +222,14 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     }
 
     fun opacity(): Int = sel?.alpha ?: 255
+
+    fun setCurve(v: Float) {
+        val q = sel ?: return
+        q.curve = v
+        invalidate()
+    }
+
+    fun curve(): Float = sel?.curve ?: 0f
 
     fun commit() {
         snap()
@@ -245,60 +315,13 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         return true
     }
 
-    private fun build(q: Shape) {
-        path.reset()
-        fun pts(vararg a: Float) {
-            for (i in a.indices step 2) {
-                val px = q.x + a[i] * q.w
-                val py = q.y + a[i + 1] * q.h
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            path.close()
-        }
-        when (q.kind) {
-            3 -> pts(.5f, 0f, 1f, 1f, 0f, 1f)
-            4 -> pts(.5f, 0f, 1f, .5f, .5f, 1f, 0f, .5f)
-            6 -> pts(.25f, 0f, .75f, 0f, 1f, .5f, .75f, 1f, .25f, 1f, 0f, .5f)
-            7 -> pts(0f, .3f, .6f, .3f, .6f, 0f, 1f, .5f, .6f, 1f, .6f, .7f, 0f, .7f)
-            9 -> pts(.35f, 0f, .65f, 0f, .65f, .35f, 1f, .35f, 1f, .65f, .65f, .65f, .65f, 1f, .35f, 1f, .35f, .65f, 0f, .65f, 0f, .35f, .35f, .35f)
-            5 -> {
-                for (i in 0 until 10) {
-                    val a = Math.toRadians((-90 + i * 36).toDouble())
-                    val r = if (i % 2 == 0) 0.5 else 0.2
-                    val px = q.x + (0.5 + cos(a) * r).toFloat() * q.w
-                    val py = q.y + (0.5 + sin(a) * r).toFloat() * q.h
-                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                path.close()
-            }
-            10 -> {
-                path.moveTo(q.x, q.y + q.h)
-                path.arcTo(RectF(q.x, q.y, q.x + q.w, q.y + 2f * q.h), 180f, 180f)
-                path.close()
-            }
-            8 -> {
-                val x = q.x
-                val y = q.y
-                val w = q.w
-                val h = q.h
-                path.moveTo(x + .5f * w, y + .95f * h)
-                path.cubicTo(x + .1f * w, y + .65f * h, x, y + .4f * h, x, y + .25f * h)
-                path.cubicTo(x, y + .08f * h, x + .15f * w, y, x + .3f * w, y)
-                path.cubicTo(x + .4f * w, y, x + .47f * w, y + .06f * h, x + .5f * w, y + .15f * h)
-                path.cubicTo(x + .53f * w, y + .06f * h, x + .6f * w, y, x + .7f * w, y)
-                path.cubicTo(x + .85f * w, y, x + w, y + .08f * h, x + w, y + .25f * h)
-                path.cubicTo(x + w, y + .4f * h, x + .9f * w, y + .65f * h, x + .5f * w, y + .95f * h)
-                path.close()
-            }
-        }
-    }
-
     override fun onDraw(c: Canvas) {
-        c.drawColor(Color.parseColor("#E6E6E6"))
+        c.drawColor(black)
         c.save()
         c.translate(ox, oy)
         c.scale(s, s)
         paint.style = Paint.Style.FILL
+        paint.pathEffect = null
         paint.alpha = 255
         paint.color = Color.WHITE
         c.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
@@ -306,19 +329,11 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             paint.style = Paint.Style.FILL
             paint.color = q.color
             paint.alpha = q.alpha
-            when (q.kind) {
-                0 -> c.drawRect(q.x, q.y, q.x + q.w, q.y + q.h, paint)
-                1 -> {
-                    val r = minOf(q.w, q.h) * 0.18f
-                    c.drawRoundRect(q.x, q.y, q.x + q.w, q.y + q.h, r, r, paint)
-                }
-                2 -> c.drawOval(q.x, q.y, q.x + q.w, q.y + q.h, paint)
-                else -> {
-                    build(q)
-                    c.drawPath(path, paint)
-                }
-            }
+            ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, path)
+            paint.pathEffect = if (q.curve > 0f && q.kind != 1) CornerPathEffect(q.curve * minOf(q.w, q.h) / 2f) else null
+            c.drawPath(path, paint)
         }
+        paint.pathEffect = null
         val q = sel
         if (q != null) {
             paint.alpha = 255
@@ -338,5 +353,69 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             c.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, paint)
         }
         c.restore()
+    }
+}
+
+class ColorWheelView(ctx: Context) : View(ctx) {
+    var hue = 0f
+    var sat = 0f
+    var value = 1f
+    var onPick: ((Float, Float) -> Unit)? = null
+    var onDone: (() -> Unit)? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cx = 0f
+    private var cy = 0f
+    private var r = 0f
+    private var sweep: Shader? = null
+    private var radial: Shader? = null
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        cx = w / 2f
+        cy = h / 2f
+        r = minOf(w, h) / 2f - 8f * resources.displayMetrics.density
+        val cols = IntArray(7) { Color.HSVToColor(floatArrayOf((it * 60f) % 360f, 1f, 1f)) }
+        sweep = SweepGradient(cx, cy, cols, null)
+        radial = RadialGradient(cx, cy, r, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(c: Canvas) {
+        p.style = Paint.Style.FILL
+        p.shader = sweep
+        c.drawCircle(cx, cy, r, p)
+        p.shader = radial
+        c.drawCircle(cx, cy, r, p)
+        p.shader = null
+        if (value < 1f) {
+            p.color = Color.BLACK
+            p.alpha = ((1f - value) * 255).toInt()
+            c.drawCircle(cx, cy, r, p)
+            p.alpha = 255
+        }
+        val a = Math.toRadians(hue.toDouble())
+        val mx = cx + (cos(a) * sat * r).toFloat()
+        val my = cy + (sin(a) * sat * r).toFloat()
+        val d = resources.displayMetrics.density
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 3f * d
+        p.color = Color.WHITE
+        c.drawCircle(mx, my, 9f * d, p)
+        p.strokeWidth = 1.5f * d
+        p.color = Color.BLACK
+        c.drawCircle(mx, my, 11f * d, p)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+            onDone?.invoke()
+            return true
+        }
+        val dx = e.x - cx
+        val dy = e.y - cy
+        hue = ((Math.toDegrees(atan2(dy, dx).toDouble()) + 360.0) % 360.0).toFloat()
+        sat = minOf(1f, hypot(dx, dy) / r)
+        onPick?.invoke(hue, sat)
+        invalidate()
+        return true
     }
 }
