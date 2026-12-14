@@ -15,6 +15,7 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
         }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val gold = Color.parseColor("#C9A227")
 
     private fun poly(vararg a: Float, close: Boolean = true) {
         path.reset()
@@ -28,18 +29,18 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
         val d = resources.displayMetrics.density
         if (on) {
             p.style = Paint.Style.FILL
-            p.color = Color.parseColor("#C9A227")
+            p.color = gold
             c.drawRect(0f, 0f, 3f * d, height.toFloat(), p)
         }
-        val s = 26f * d
+        val s = minOf(width, height) * 0.58f
         c.save()
         c.translate((width - s) / 2f, (height - s) / 2f)
         c.scale(s / 24f, s / 24f)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = 1.8f
+        p.strokeWidth = 2f
         p.strokeCap = Paint.Cap.ROUND
         p.strokeJoin = Paint.Join.ROUND
-        p.color = if (on) Color.parseColor("#0A0A0A") else Color.parseColor("#595959")
+        p.color = if (on || kind == 17) gold else Color.WHITE
         var k = kind
         if (k == 11) {
             c.translate(24f, 0f)
@@ -102,6 +103,44 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
                 path.moveTo(4f, 10f)
                 path.lineTo(14f, 10f)
                 path.cubicTo(20f, 10f, 20f, 19f, 14f, 19f)
+                c.drawPath(path, p)
+            }
+            12 -> {
+                c.drawRect(6f, 8f, 18f, 21f, p)
+                c.drawLine(4f, 6f, 20f, 6f, p)
+                c.drawLine(9f, 3f, 15f, 3f, p)
+                c.drawLine(9f, 3f, 9f, 6f, p)
+                c.drawLine(15f, 3f, 15f, 6f, p)
+            }
+            13 -> {
+                c.drawRect(8f, 8f, 20f, 20f, p)
+                poly(4f, 16f, 4f, 4f, 16f, 4f, close = false)
+                c.drawPath(path, p)
+            }
+            14 -> {
+                c.drawLine(12f, 20f, 12f, 5f, p)
+                poly(6f, 11f, 12f, 5f, 18f, 11f, close = false)
+                c.drawPath(path, p)
+            }
+            15 -> {
+                c.drawLine(12f, 4f, 12f, 19f, p)
+                poly(6f, 13f, 12f, 19f, 18f, 13f, close = false)
+                c.drawPath(path, p)
+            }
+            16 -> {
+                path.reset()
+                path.moveTo(4f, 20f)
+                path.lineTo(4f, 12f)
+                path.quadTo(4f, 4f, 12f, 4f)
+                path.lineTo(20f, 4f)
+                c.drawPath(path, p)
+            }
+            17 -> {
+                poly(15f, 5f, 8f, 12f, 15f, 19f, close = false)
+                c.drawPath(path, p)
+            }
+            in 20..29 -> {
+                ShapePaths.build(k - 20, 4f, 4f, 16f, 16f, path)
                 c.drawPath(path, p)
             }
         }
