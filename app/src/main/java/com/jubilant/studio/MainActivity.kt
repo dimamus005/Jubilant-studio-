@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -116,34 +117,123 @@ class MainActivity : Activity() {
 
         val fly = LinearLayout(this)
         fly.orientation = LinearLayout.VERTICAL
-        fly.setBackgroundColor(Color.WHITE)
-        fly.visibility = View.GONE
+        val flyScroll = ScrollView(this)
+        flyScroll.addView(fly)
+        val gb = GradientDrawable()
+        gb.setColor(Color.WHITE)
+        gb.setStroke(dp(1), black)
+        flyScroll.background = gb
+        flyScroll.visibility = View.GONE
 
-        val names = listOf("Select", "Shapes", "Shape tool", "Text", "Pen", "Colour", "AI", "Photo", "Advanced", "UI")
-        for (n in names) {
-            val b = flat(n, 10f)
-            b.setOnClickListener {
-                if (n == "Shapes") {
-                    fly.visibility = if (fly.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                } else {
-                    fly.visibility = View.GONE
-                    Toast.makeText(this, n + " arrives in a later milestone.", Toast.LENGTH_SHORT).show()
-                }
-            }
-            bar.addView(b, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+        fun closeFly() {
+            flyScroll.visibility = View.GONE
         }
 
-        val back = flat("<  Close")
-        back.setOnClickListener { fly.visibility = View.GONE }
-        fly.addView(back, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
-        val kinds = listOf("Rectangle", "Circle", "Triangle")
-        for (i in kinds.indices) {
-            val b = flat(kinds[i])
-            b.setOnClickListener {
-                view.add(i)
-                fly.visibility = View.GONE
-            }
+        fun row(text: String, action: () -> Unit) {
+            val b = flat(text)
+            b.setOnClickListener { action() }
             fly.addView(b, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
+        }
+
+        fun openFly(title: String) {
+            fly.removeAllViews()
+            row("<   " + title) { closeFly() }
+            flyScroll.visibility = View.VISIBLE
+        }
+
+        val names = listOf("Select", "Shapes", "Shape tool", "Text", "Pen", "Colour", "AI", "Photo", "Advanced", "UI")
+
+        fun handle(i: Int) {
+            when (i) {
+                0 -> {
+                    openFly("Select")
+                    row("Delete") { view.delete(); closeFly() }
+                    row("Duplicate") { view.duplicate(); closeFly() }
+                    row("Bring forward") { view.forward() }
+                    row("Send backward") { view.backward() }
+                }
+                1 -> {
+                    openFly("Shapes")
+                    val kinds = listOf(
+                        "Rectangle", "Rounded rectangle", "Circle", "Triangle", "Diamond", "Star",
+                        "Hexagon", "Arrow", "Heart", "Cross", "Semicircle"
+                    )
+                    for (k in kinds.indices) {
+                        row(kinds[k]) { view.add(k); closeFly() }
+                    }
+                }
+                5 -> {
+                    openFly("Colour")
+                    val colors = listOf(
+                        "#0A0A0A", "#FFFFFF", "#C9A227", "#D64545", "#F08A24", "#F2D024",
+                        "#2E9E5B", "#1BA9A0", "#2F6FDE", "#7A4FD6", "#E05A9C", "#8A8A8A"
+                    )
+                    var line: LinearLayout? = null
+                    for (n in colors.indices) {
+                        if (n % 4 == 0) {
+                            line = LinearLayout(this)
+                            fly.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
+                        }
+                        val sw = View(this)
+                        val g = GradientDrawable()
+                        g.setColor(Color.parseColor(colors[n]))
+                        g.setStroke(dp(1), black)
+                        sw.background = g
+                        sw.setOnClickListener { view.setColor(Color.parseColor(colors[n])) }
+                        val lp = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
+                        lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                        line?.addView(sw, lp)
+                    }
+                    val lbl = TextView(this)
+                    lbl.text = "Opacity"
+                    lbl.textSize = 12f
+                    lbl.setTextColor(black)
+                    lbl.setPadding(dp(8), dp(8), 0, 0)
+                    fly.addView(lbl)
+                    val sb = SeekBar(this)
+                    sb.max = 90
+                    sb.progress = maxOf(0, view.opacity() * 100 / 255 - 10)
+                    sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                            view.setOpacity((p + 10) * 255 / 100)
+                        }
+
+                        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+                        override fun onStopTrackingTouch(s: SeekBar?) {
+                            view.commit()
+                        }
+                    })
+                    fly.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
+                }
+                else -> Toast.makeText(this, names[i] + " arrives in a later drop.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val undo = IconView(this, 10)
+        undo.contentDescription = "Undo"
+        undo.setOnClickListener { view.undo() }
+        bar.addView(undo, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+        val redo = IconView(this, 11)
+        redo.contentDescription = "Redo"
+        redo.setOnClickListener { view.redo() }
+        bar.addView(redo, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+
+        val icons = ArrayList<IconView>()
+        for (i in names.indices) {
+            val iv = IconView(this, i)
+            iv.contentDescription = names[i]
+            icons.add(iv)
+            iv.setOnClickListener {
+                for (j in icons.indices) icons[j].on = (j == i)
+                closeFly()
+                handle(i)
+            }
+            iv.setOnLongClickListener {
+                Toast.makeText(this, names[i], Toast.LENGTH_SHORT).show()
+                true
+            }
+            bar.addView(iv, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
         }
 
         val barScroll = ScrollView(this)
@@ -153,9 +243,9 @@ class MainActivity : Activity() {
         lpView.leftMargin = dp(54)
         root.addView(view, lpView)
         root.addView(barScroll, FrameLayout.LayoutParams(dp(54), MATCH_PARENT))
-        val lpFly = FrameLayout.LayoutParams(dp(190), WRAP_CONTENT)
+        val lpFly = FrameLayout.LayoutParams(dp(190), MATCH_PARENT)
         lpFly.leftMargin = dp(54)
-        root.addView(fly, lpFly)
+        root.addView(flyScroll, lpFly)
 
         setContentView(root)
     }
