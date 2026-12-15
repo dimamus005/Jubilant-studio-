@@ -140,6 +140,17 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
                 poly(15f, 5f, 8f, 12f, 15f, 19f, close = false)
                 c.drawPath(path, p)
             }
+            18 -> {
+                poly(12f, 2f, 21f, 7f, 21f, 17f, 12f, 22f, 3f, 17f, 3f, 7f)
+                c.drawPath(path, p)
+                c.drawLine(12f, 12f, 12f, 22f, p)
+                c.drawLine(12f, 12f, 3f, 7f, p)
+                c.drawLine(12f, 12f, 21f, 7f, p)
+            }
+            in 30..36 -> {
+                fill.style = Paint.Style.FILL
+                Solids.draw(c, k - 30, 3f, 3f, 18f, 18f, Color.WHITE, fill)
+            }
             in 20..29 -> {
                 ShapePaths.build(k - 20, 4f, 4f, 16f, 16f, path)
                 c.drawPath(path, p)
