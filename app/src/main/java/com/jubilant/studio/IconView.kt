@@ -16,7 +16,7 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val gold = Color.parseColor("#C9A227")
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun poly(vararg a: Float, close: Boolean = true) {
         path.reset()
@@ -147,13 +147,13 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
                 c.drawLine(12f, 12f, 3f, 7f, p)
                 c.drawLine(12f, 12f, 21f, 7f, p)
             }
-            in 20..29 -> {
-                ShapePaths.build(k - 20, 4f, 4f, 16f, 16f, path)
-                c.drawPath(path, p)
-            }
             in 30..36 -> {
                 fill.style = Paint.Style.FILL
                 Solids.draw(c, k - 30, 3f, 3f, 18f, 18f, Color.WHITE, fill)
+            }
+            in 20..29 -> {
+                ShapePaths.build(k - 20, 4f, 4f, 16f, 16f, path)
+                c.drawPath(path, p)
             }
         }
         c.restore()
