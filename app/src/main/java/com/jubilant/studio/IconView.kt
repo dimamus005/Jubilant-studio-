@@ -16,6 +16,7 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val gold = Color.parseColor("#C9A227")
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun poly(vararg a: Float, close: Boolean = true) {
         path.reset()
