@@ -398,12 +398,11 @@ class MainActivity : Activity() {
             }
 
             fly.addView(label("Quick colours"))
-            swatches(
-                listOf(
-                    "#0A0A0A", "#FFFFFF", "#C9A227", "#D64545", "#F08A24", "#F2D024",
-                    "#2E9E5B", "#1BA9A0", "#2F6FDE", "#7A4FD6", "#E05A9C", "#8A8A8A"
-                ).map { Color.parseColor(it) }
+            val quick = listOf(
+                "#0A0A0A", "#FFFFFF", "#C9A227", "#D64545", "#F08A24", "#F2D024",
+                "#2E9E5B", "#1BA9A0", "#2F6FDE", "#7A4FD6", "#E05A9C", "#8A8A8A"
             )
+            swatches(quick.map { Color.parseColor(it) })
             if (palette.isNotEmpty()) {
                 fly.addView(label("Colours from your image"))
                 swatches(palette)
@@ -424,89 +423,158 @@ class MainActivity : Activity() {
         val names = listOf("Select", "Shapes", "3D shapes", "Shape tool", "Text", "Pen", "Colour", "AI", "Photo", "Advanced", "UI")
         val iconKinds = listOf(0, 1, 18, 2, 3, 4, 5, 6, 7, 8, 9)
 
+        fun selectPanel() {
+            openFly("Select")
+            row(12, "Delete") { view.delete(); closeFly() }
+            row(13, "Duplicate") { view.duplicate(); closeFly() }
+            row(14, "Bring forward") { view.forward() }
+            row(15, "Send backward") { view.backward() }
+        }
+
+        fun shapesPanel() {
+            openFly("Shapes")
+            val kinds = listOf(
+                "Rectangle", "Circle", "Triangle", "Diamond", "Star",
+                "Hexagon", "Arrow", "Heart", "Cross", "Semicircle"
+            )
+            for (k in kinds.indices) {
+                row(20 + k, kinds[k]) { view.add(k); closeFly() }
+            }
+        }
+
+        fun solidsPanel() {
+            openFly("3D shapes")
+            val solids = listOf("Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus", "Triangular prism")
+            for (k in solids.indices) {
+                row(30 + k, solids[k]) { view.add(20 + k); closeFly() }
+            }
+        }
+
+        fun shapeToolPanel() {
+            openFly("Shape tool")
+            row(16, "Edge curves") {}
+            fly.addView(label("Select a flat shape, then slide to round its corners."))
+            fly.addView(seek(100, (view.curve() * 100).toInt(), { p -> view.setCurve(p / 100f) }, { view.commit() }))
+            for (n in listOf("Node editor", "Bezier curves", "Add curves to nodes", "Merge", "Cut out", "Subtract")) {
+                row(-1, n) { toast(n + " arrives in Drop 5.") }
+            }
+        }
+
+        fun textPanel() {
+            openFly("Text")
+            row(3, "Add text") {
+                closeFly()
+                askText("New text", "Text") { view.addText(it) }
+            }
+            row(3, "Edit text") {
+                val t = view.selectedText()
+                if (t == null) toast("Select a text first.") else askText("Edit text", t) { view.setText(it) }
+            }
+            row(-1, "Bold on or off") { view.toggleBold() }
+            fly.addView(label("Size"))
+            fly.addView(seek(300, view.fontSize().toInt(), { p -> view.setFontSize(maxOf(8, p).toFloat()) }, { view.commit() }))
+            fly.addView(label("Fonts, spacing and curved text arrive in a later drop. Pick the colour in Colour."))
+        }
+
+        fun penPanel() {
+            openFly("Pen")
+            for (sz in listOf(2, 4, 8, 16, 32)) {
+                row(4, "Size " + sz + " px") {
+                    view.penW = sz.toFloat()
+                    toast("Pen size " + sz + " px")
+                }
+            }
+            fly.addView(label("Custom size (px)"))
+            val line = LinearLayout(this)
+            line.orientation = LinearLayout.HORIZONTAL
+            val et = EditText(this)
+            et.inputType = InputType.TYPE_CLASS_NUMBER
+            et.setText(view.penW.toInt().toString())
+            et.setTextColor(white)
+            et.background = box(black, white)
+            et.setPadding(dp(8), 0, dp(8), 0)
+            val set = flat("Set", 12f, true)
+            set.setOnClickListener {
+                val v = et.text.toString().toIntOrNull()
+                if (v != null) {
+                    view.penW = v.coerceIn(1, 500).toFloat()
+                    toast("Pen size " + view.penW.toInt() + " px")
+                }
+            }
+            line.addView(et, LinearLayout.LayoutParams(0, dp(44), 1f))
+            line.addView(set, LinearLayout.LayoutParams(dp(56), dp(44)))
+            fly.addView(line)
+            row(4, "Eraser") { toast("Eraser arrives in a later drop.") }
+            fly.addView(label("Draw on the board with one finger. Use two fingers to move and zoom."))
+        }
+
+        fun photoPanel() {
+            openFly("Photo")
+            row(7, "Import image") {
+                closeFly()
+                pick(1)
+            }
+            fly.addView(label("More photo tools arrive in a later drop."))
+        }
+
         fun handle(i: Int) {
             when (i) {
-                0 -> {
-                    openFly("Select")
-                    row(12, "Delete") { view.delete(); closeFly() }
-                    row(13, "Duplicate") { view.duplicate(); closeFly() }
-                    row(14, "Bring forward") { view.forward() }
-                    row(15, "Send backward") { view.backward() }
-                }
-                1 -> {
-                    openFly("Shapes")
-                    val kinds = listOf(
-                        "Rectangle", "Circle", "Triangle", "Diamond", "Star",
-                        "Hexagon", "Arrow", "Heart", "Cross", "Semicircle"
-                    )
-                    for (k in kinds.indices) {
-                        row(20 + k, kinds[k]) { view.add(k); closeFly() }
-                    }
-                }
-                2 -> {
-                    openFly("3D shapes")
-                    val solids = listOf("Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus", "Triangular prism")
-                    for (k in solids.indices) {
-                        row(30 + k, solids[k]) { view.add(20 + k); closeFly() }
-                    }
-                }
-                3 -> {
-                    openFly("Shape tool")
-                    row(16, "Edge curves") {}
-                    fly.addView(label("Select a flat shape, then slide to round its corners."))
-                    fly.addView(seek(100, (view.curve() * 100).toInt(), { p -> view.setCurve(p / 100f) }, { view.commit() }))
-                    for (n in listOf("Node editor", "Bezier curves", "Add curves to nodes", "Merge", "Cut out", "Subtract")) {
-                        row(-1, n) { toast(n + " arrives in Drop 5.") }
-                    }
-                }
-                4 -> {
-                    openFly("Text")
-                    row(3, "Add text") {
-                        closeFly()
-                        askText("New text", "Text") { view.addText(it) }
-                    }
-                    row(3, "Edit text") {
-                        val t = view.selectedText()
-                        if (t == null) toast("Select a text first.") else askText("Edit text", t) { view.setText(it) }
-                    }
-                    row(-1, "Bold on or off") { view.toggleBold() }
-                    fly.addView(label("Size"))
-                    fly.addView(seek(300, view.fontSize().toInt(), { p -> view.setFontSize(maxOf(8, p).toFloat()) }, { view.commit() }))
-                    fly.addView(label("Fonts, spacing and curved text arrive in a later drop. Pick the colour in Colour."))
-                }
-                5 -> {
-                    openFly("Pen")
-                    for (sz in listOf(2, 4, 8, 16, 32)) {
-                        row(4, "Size " + sz + " px") {
-                            view.penW = sz.toFloat()
-                            toast("Pen size " + sz + " px")
-                        }
-                    }
-                    fly.addView(label("Custom size (px)"))
-                    val line = LinearLayout(this)
-                    line.orientation = LinearLayout.HORIZONTAL
-                    val et = EditText(this)
-                    et.inputType = InputType.TYPE_CLASS_NUMBER
-                    et.setText(view.penW.toInt().toString())
-                    et.setTextColor(white)
-                    et.background = box(black, white)
-                    et.setPadding(dp(8), 0, dp(8), 0)
-                    val set = flat("Set", 12f, true)
-                    set.setOnClickListener {
-                        val v = et.text.toString().toIntOrNull()
-                        if (v != null) {
-                            view.penW = v.coerceIn(1, 500).toFloat()
-                            toast("Pen size " + view.penW.toInt() + " px")
-                        }
-                    }
-                    line.addView(et, LinearLayout.LayoutParams(0, dp(44), 1f))
-                    line.addView(set, LinearLayout.LayoutParams(dp(56), dp(44)))
-                    fly.addView(line)
-                    row(4, "Eraser") { toast("Eraser arrives in a later drop.") }
-                    fly.addView(label("Draw on the board with one finger. Use two fingers to move and zoom."))
-                }
+                0 -> selectPanel()
+                1 -> shapesPanel()
+                2 -> solidsPanel()
+                3 -> shapeToolPanel()
+                4 -> textPanel()
+                5 -> penPanel()
                 6 -> colourPanel()
-                8 -> {
-                    openFly("Photo")
-                    row(7, "Import image") {
-                 
+                8 -> photoPanel()
+                else -> toast(names[i] + " arrives in a later drop.")
+            }
+        }
+
+        val undo = IconView(this, 10)
+        undo.contentDescription = "Undo"
+        undo.setOnClickListener { view.undo() }
+        bar.addView(undo, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+        val redo = IconView(this, 11)
+        redo.contentDescription = "Redo"
+        redo.setOnClickListener { view.redo() }
+        bar.addView(redo, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+
+        val icons = ArrayList<IconView>()
+        for (i in names.indices) {
+            val iv = IconView(this, iconKinds[i])
+            iv.contentDescription = names[i]
+            icons.add(iv)
+            iv.setOnClickListener {
+                for (j in icons.indices) icons[j].on = (j == i)
+                view.penMode = (i == 5)
+                closeFly()
+                handle(i)
+            }
+            iv.setOnLongClickListener {
+                toast(names[i])
+                true
+            }
+            bar.addView(iv, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)))
+        }
+
+        val barScroll = ScrollView(this)
+        barScroll.setBackgroundColor(black)
+        barScroll.addView(bar)
+
+        val lpView = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+        lpView.leftMargin = dp(54)
+        root.addView(view, lpView)
+        root.addView(barScroll, FrameLayout.LayoutParams(dp(54), MATCH_PARENT))
+        val divider = View(this)
+        divider.setBackgroundColor(gold)
+        val lpDiv = FrameLayout.LayoutParams(dp(1), MATCH_PARENT)
+        lpDiv.leftMargin = dp(53)
+        root.addView(divider, lpDiv)
+        val lpFly = FrameLayout.LayoutParams(dp(220), MATCH_PARENT)
+        lpFly.leftMargin = dp(54)
+        root.addView(flyScroll, lpFly)
+
+        setContentView(root)
+    }
+}
