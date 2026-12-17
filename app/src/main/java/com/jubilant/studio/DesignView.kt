@@ -476,46 +476,55 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         return p
     }
 
+    private fun sampleAt(e: MotionEvent) {
+        sampling = true
+        val bm = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bm))
+        sampling = false
+        val px = e.x.toInt().coerceIn(0, width - 1)
+        val py = e.y.toInt().coerceIn(0, height - 1)
+        val col = bm.getPixel(px, py) or (0xFF shl 24)
+        bm.recycle()
+        val cb = eyedrop
+        eyedrop = null
+        cb?.invoke(col)
+        invalidate()
+    }
+
+    private fun penTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                cur.clear()
+                addPt(e.x, e.y)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (e.pointerCount == 1) {
+                    addPt(e.x, e.y)
+                    invalidate()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                finishStroke()
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                cur.clear()
+            }
+        }
+        return false
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         scaler.onTouchEvent(e)
         if (eyedrop != null) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) {
-                sampling = true
-                val bm = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                draw(Canvas(bm))
-                sampling = false
-                val px = e.x.toInt().coerceIn(0, width - 1)
-                val py = e.y.toInt().coerceIn(0, height - 1)
-                val col = bm.getPixel(px, py) or (0xFF shl 24)
-                bm.recycle()
-                val cb = eyedrop
-                eyedrop = null
-                cb?.invoke(col)
-                invalidate()
-            }
+            if (e.actionMasked == MotionEvent.ACTION_UP) sampleAt(e)
             return true
         }
-        if (penMode) {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    cur.clear()
-                    addPt(e.x, e.y)
-                    invalidate()
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1) {
-                    addPt(e.x, e.y)
-                    invalidate()
-                    return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    finishStroke()
-                    invalidate()
-                    return true
-                }
-                MotionEvent.ACTION_POINTER_DOWN -> cur.clear()
-            }
-        }
+        if (penMode && penTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lx = e.x
@@ -548,22 +557,7 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
                 } else {
                     val q = sel
                     if (q != null && mode != 0) {
-                        val dx = (e.x - lx) / s
-                        val dy = (e.y - ly) / s
-                        if (mode == 1) {
-                            q.x += dx
-                            q.y += dy
-                        } else if (q.kind == 101) {
-                            q.fs = maxOf(8f, q.fs + dy)
-                            measureText(q)
-                        } else if (q.kind == 102 && q.bmp != null) {
-                            val b = q.bmp
-                            q.w = maxOf(10f, q.w + dx)
-                            if (b != null) q.h = q.w * b.height / b.width
-                        } else {
-                            q.w = maxOf(10f, q.w + dx)
-                            q.h = maxOf(10f, q.h + dy)
-                        }
+                        dragSelected(q, (e.x - lx) / s, (e.y - ly) / s)
                         moved = true
                         lx = e.x
                         ly = e.y
@@ -585,6 +579,86 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         return true
     }
 
+    private fun dragSelected(q: Shape, dx: Float, dy: Float) {
+        if (mode == 1) {
+            q.x += dx
+            q.y += dy
+            return
+        }
+        val b = q.bmp
+        if (q.kind == 101) {
+            q.fs = maxOf(8f, q.fs + dy)
+            measureText(q)
+        } else if (q.kind == 102 && b != null) {
+            q.w = maxOf(10f, q.w + dx)
+            q.h = q.w * b.height / b.width
+        } else {
+            q.w = maxOf(10f, q.w + dx)
+            q.h = maxOf(10f, q.h + dy)
+        }
+    }
+
+    private fun drawShape(c: Canvas, q: Shape) {
+        if (q.kind < 10) {
+            paint.style = Paint.Style.FILL
+            paint.color = q.color
+            paint.alpha = q.alpha
+            ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, path)
+            val rounded = q.curve > 0f && q.kind != 1
+            paint.pathEffect = if (rounded) CornerPathEffect(q.curve * minOf(q.w, q.h) / 2f) else null
+            c.drawPath(path, paint)
+            paint.pathEffect = null
+        } else if (q.kind in 20..26) {
+            val lv = c.saveLayerAlpha(q.x, q.y, q.x + q.w, q.y + q.h, q.alpha)
+            Solids.draw(c, q.kind - 20, q.x, q.y, q.w, q.h, q.color, paint)
+            c.restoreToCount(lv)
+        } else if (q.kind == 100) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = q.sw
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = q.color
+            paint.alpha = q.alpha
+            c.drawPath(penPath(q), paint)
+            paint.strokeCap = Paint.Cap.BUTT
+        } else if (q.kind == 101) {
+            tp.textSize = q.fs
+            tp.typeface = if (q.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            tp.color = q.color
+            tp.alpha = q.alpha
+            val lines = q.text.split("\n")
+            for (i in lines.indices) {
+                c.drawText(lines[i], q.x, q.y + q.fs * 0.9f + i * q.fs * 1.2f, tp)
+            }
+        } else if (q.kind == 102) {
+            val b = q.bmp
+            if (b != null) {
+                paint.style = Paint.Style.FILL
+                paint.alpha = q.alpha
+                paint.isFilterBitmap = true
+                c.drawBitmap(b, null, RectF(q.x, q.y, q.x + q.w, q.y + q.h), paint)
+            }
+        }
+    }
+
+    private fun drawSelection(c: Canvas, q: Shape) {
+        paint.alpha = 255
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f / s
+        paint.color = gold
+        c.drawRect(q.x, q.y, q.x + q.w, q.y + q.h, paint)
+        val hs = 7f * dens / s
+        val cx = q.x + q.w
+        val cy = q.y + q.h
+        paint.style = Paint.Style.FILL
+        paint.color = gold
+        c.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f / s
+        paint.color = black
+        c.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, paint)
+    }
+
     override fun onDraw(c: Canvas) {
         c.drawColor(black)
         c.save()
@@ -596,11 +670,86 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         paint.alpha = 255
         paint.color = Color.WHITE
         c.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
-        for (q in shapes) {
-            when {
-                q.kind < 10 -> {
-                    paint.style = Paint.Style.FILL
-                    paint.color = q.color
-                    paint.alpha = q.alpha
-                    ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, path)
-                    paint.pathEffect = if (q.curve > 0f && q.kind != 1) CornerPathEffect(q.curve 
+        for (q in shapes) drawShape(c, q)
+        if (cur.size >= 4) {
+            path.reset()
+            path.moveTo(cur[0], cur[1])
+            for (i in 2 until cur.size step 2) path.lineTo(cur[i], cur[i + 1])
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = penW
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = penColor
+            paint.alpha = 255
+            c.drawPath(path, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+        }
+        val q = sel
+        if (q != null && !sampling) drawSelection(c, q)
+        c.restore()
+    }
+}
+
+class ColorWheelView(ctx: Context) : View(ctx) {
+    var hue = 0f
+    var sat = 0f
+    var value = 1f
+    var onPick: ((Float, Float) -> Unit)? = null
+    var onDone: (() -> Unit)? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cx = 0f
+    private var cy = 0f
+    private var r = 0f
+    private var sweep: Shader? = null
+    private var radial: Shader? = null
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        cx = w / 2f
+        cy = h / 2f
+        r = minOf(w, h) / 2f - 8f * resources.displayMetrics.density
+        val cols = IntArray(7) { Color.HSVToColor(floatArrayOf((it * 60f) % 360f, 1f, 1f)) }
+        sweep = SweepGradient(cx, cy, cols, null)
+        radial = RadialGradient(cx, cy, r, Color.WHITE, 0x00FFFFFF, Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(c: Canvas) {
+        p.style = Paint.Style.FILL
+        p.shader = sweep
+        c.drawCircle(cx, cy, r, p)
+        p.shader = radial
+        c.drawCircle(cx, cy, r, p)
+        p.shader = null
+        if (value < 1f) {
+            p.color = Color.BLACK
+            p.alpha = ((1f - value) * 255).toInt()
+            c.drawCircle(cx, cy, r, p)
+            p.alpha = 255
+        }
+        val a = Math.toRadians(hue.toDouble())
+        val mx = cx + (cos(a) * sat * r).toFloat()
+        val my = cy + (sin(a) * sat * r).toFloat()
+        val d = resources.displayMetrics.density
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 3f * d
+        p.color = Color.WHITE
+        c.drawCircle(mx, my, 9f * d, p)
+        p.strokeWidth = 1.5f * d
+        p.color = Color.BLACK
+        c.drawCircle(mx, my, 11f * d, p)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+            onDone?.invoke()
+            return true
+        }
+        val dx = e.x - cx
+        val dy = e.y - cy
+        hue = ((Math.toDegrees(atan2(dy, dx).toDouble()) + 360.0) % 360.0).toFloat()
+        sat = minOf(1f, hypot(dx, dy) / r)
+        onPick?.invoke(hue, sat)
+        invalidate()
+        return true
+    }
+}
