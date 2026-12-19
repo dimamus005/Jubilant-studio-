@@ -16,7 +16,12 @@ jobs:
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
       - name: Build APK
-        run: gradle assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+        run: |
+          if [ -x "./gradlew" ]; then
+            ./gradlew assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+          else
+            gradle assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx3g
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: jubilant-native-apk
