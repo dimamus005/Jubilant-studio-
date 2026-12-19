@@ -147,6 +147,52 @@ class IconView(ctx: Context, private val kind: Int) : View(ctx) {
                 c.drawLine(12f, 12f, 3f, 7f, p)
                 c.drawLine(12f, 12f, 21f, 7f, p)
             }
+            40 -> {
+                c.drawCircle(9f, 12f, 6f, p)
+                c.drawCircle(15f, 12f, 6f, p)
+            }
+            41 -> {
+                c.drawCircle(10f, 12f, 7f, p)
+                c.drawCircle(16f, 12f, 4f, p)
+            }
+            42 -> {
+                c.drawCircle(9f, 12f, 6f, p)
+                c.drawCircle(15f, 12f, 6f, p)
+                p.style = Paint.Style.FILL
+                c.drawCircle(12f, 12f, 2f, p)
+            }
+            43 -> {
+                c.drawLine(12f, 5f, 12f, 19f, p)
+                c.drawLine(5f, 12f, 19f, 12f, p)
+            }
+            44 -> {
+                c.drawLine(5f, 12f, 19f, 12f, p)
+            }
+            45 -> {
+                path.reset()
+                path.moveTo(3f, 19f)
+                path.cubicTo(8f, 3f, 16f, 3f, 21f, 19f)
+                c.drawPath(path, p)
+                c.drawCircle(12f, 8f, 1.8f, p)
+            }
+            46 -> {
+                poly(4f, 19f, 12f, 5f, 20f, 19f, close = false)
+                c.drawPath(path, p)
+                c.drawCircle(12f, 5f, 1.8f, p)
+            }
+            47 -> {
+                poly(5f, 6f, 19f, 6f, 19f, 18f, 5f, 18f, close = false)
+                c.drawPath(path, p)
+            }
+            48 -> {
+                poly(5f, 13f, 10f, 18f, 19f, 7f, close = false)
+                c.drawPath(path, p)
+            }
+            49 -> {
+                c.drawRect(4f, 4f, 20f, 20f, p)
+                poly(8f, 12f, 11f, 15f, 16f, 9f, close = false)
+                c.drawPath(path, p)
+            }
             in 30..36 -> {
                 fill.style = Paint.Style.FILL
                 Solids.draw(c, k - 30, 3f, 3f, 18f, 18f, Color.WHITE, fill)
