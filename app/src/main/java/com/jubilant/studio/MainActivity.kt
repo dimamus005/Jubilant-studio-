@@ -263,6 +263,33 @@ class MainActivity : Activity() {
             flyScroll.visibility = View.GONE
         }
 
+        val opBar = LinearLayout(this)
+        opBar.orientation = LinearLayout.HORIZONTAL
+        opBar.background = box(black, gold)
+        opBar.visibility = View.GONE
+
+        fun setOpBar(items: List<Triple<Int, String, () -> Unit>>) {
+            opBar.removeAllViews()
+            for (item in items) {
+                val iv = IconView(this, item.first)
+                iv.contentDescription = item.second
+                iv.setOnClickListener { item.third.invoke() }
+                iv.setOnLongClickListener {
+                    toast(item.second)
+                    true
+                }
+                opBar.addView(iv, LinearLayout.LayoutParams(dp(46), dp(46)))
+            }
+            opBar.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        fun finishBez(closed: Boolean) {
+            if (view.bezierFinish(closed)) {
+                view.bezierMode = false
+                setOpBar(emptyList())
+            }
+        }
+
         fun row(iconKind: Int, text: String, action: () -> Unit) {
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
@@ -455,9 +482,50 @@ class MainActivity : Activity() {
             row(16, "Edge curves") {}
             fly.addView(label("Select a flat shape, then slide to round its corners."))
             fly.addView(seek(100, (view.curve() * 100).toInt(), { p -> view.setCurve(p / 100f) }, { view.commit() }))
-            for (n in listOf("Node editor", "Bezier curves", "Add curves to nodes", "Merge", "Cut out", "Subtract")) {
-                row(-1, n) { toast(n + " arrives in Drop 5.") }
+            row(2, "Node editor") {
+                view.bezierMode = false
+                view.penMode = false
+                if (view.enterNodeEdit()) {
+                    closeFly()
+                    toast("Tap a node, then drag it or its handles. Tools are at the bottom right.")
+                    setOpBar(
+                        listOf(
+                            Triple(43, "Add node", { view.nodeAdd() }),
+                            Triple(44, "Delete node", { view.nodeDelete() }),
+                            Triple(45, "Smooth node (adds curves)", { view.nodeSmooth() }),
+                            Triple(46, "Corner node", { view.nodeCorner() }),
+                            Triple(47, "Open or close path", { view.nodeToggleClosed() })
+                        )
+                    )
+                }
             }
+            row(4, "Bezier pen") {
+                view.editMode = false
+                view.penMode = false
+                view.bezierMode = true
+                closeFly()
+                toast("Tap to add points. Press and drag to bend the line.")
+                setOpBar(
+                    listOf(
+                        Triple(10, "Undo point", { view.bezierUndo() }),
+                        Triple(48, "Finish open path", { finishBez(false) }),
+                        Triple(49, "Finish closed shape", { finishBez(true) })
+                    )
+                )
+            }
+            val ops = listOf(Triple("Merge", 1, 40), Triple("Subtract", 2, 41), Triple("Cut out", 3, 42))
+            for (op in ops) {
+                row(op.third, op.first) {
+                    if (view.hasSel()) {
+                        view.startOp(op.second)
+                        closeFly()
+                        toast("Now tap the second shape.")
+                    } else {
+                        toast("Select the first shape.")
+                    }
+                }
+            }
+            fly.addView(label("Merge joins two shapes. Subtract cuts the second shape out of the first. Cut out keeps only the overlap."))
         }
 
         fun textPanel() {
@@ -548,6 +616,9 @@ class MainActivity : Activity() {
             iv.setOnClickListener {
                 for (j in icons.indices) icons[j].on = (j == i)
                 view.penMode = (i == 5)
+                view.bezierMode = false
+                view.editMode = false
+                setOpBar(emptyList())
                 closeFly()
                 handle(i)
             }
@@ -574,6 +645,12 @@ class MainActivity : Activity() {
         val lpFly = FrameLayout.LayoutParams(dp(220), MATCH_PARENT)
         lpFly.leftMargin = dp(54)
         root.addView(flyScroll, lpFly)
+        val lpOp = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+        lpOp.gravity = Gravity.BOTTOM or Gravity.END
+        lpOp.rightMargin = dp(8)
+        lpOp.bottomMargin = dp(8)
+        root.addView(opBar, lpOp)
+        view.msg = { toast(it) }
 
         setContentView(root)
     }
