@@ -42,7 +42,9 @@ data class Shape(
     var closed: Boolean = true,
     var raw: Path? = null,
     var ow: Float = 1f,
-    var oh: Float = 1f
+    var oh: Float = 1f,
+    var visible: Boolean = true,
+    var label: String = ""
 )
 
 object ShapePaths {
@@ -93,17 +95,20 @@ object ShapePaths {
     }
 }
 
-// 3D solids: 0 cube, 1 sphere, 2 cylinder, 3 cone, 4 pyramid, 5 torus, 6 triangular prism
 object Solids {
     private fun shade(c: Int, f: Float): Int {
         val r = Color.red(c)
         val g = Color.green(c)
         val b = Color.blue(c)
         return if (f <= 1f) {
-            Color.rgb((r * f).toInt(), (g * f).toInt(), (b * f).toInt())
+            Color.rgb((r * f).toInt().coerceIn(0, 255), (g * f).toInt().coerceIn(0, 255), (b * f).toInt().coerceIn(0, 255))
         } else {
             val t = f - 1f
-            Color.rgb((r + (255 - r) * t).toInt(), (g + (255 - g) * t).toInt(), (b + (255 - b) * t).toInt())
+            Color.rgb(
+                (r + (255 - r) * t).toInt().coerceIn(0, 255),
+                (g + (255 - g) * t).toInt().coerceIn(0, 255),
+                (b + (255 - b) * t).toInt().coerceIn(0, 255)
+            )
         }
     }
 
@@ -179,7 +184,7 @@ object Solids {
     }
 }
 
-class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(ctx) {
+class DesignView(ctx: Context, val bw: Int, val bh: Int) : View(ctx) {
     var penMode = false
     var penW = 8f
     private var penColor = Color.parseColor("#0A0A0A")
@@ -195,7 +200,6 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     private var ly = 0f
     private var mode = 0
     private var moved = false
-    private var eyedrop: ((Int) -> Unit)? = null
     private var sampling = false
     var bezierMode = false
     var editMode = false
@@ -253,6 +257,66 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         restore(r)
     }
 
+    fun layers(): List<Shape> = shapes.toList()
+
+    fun toggleLayerVisible(index: Int) {
+        if (index !in shapes.indices) return
+        shapes[index].visible = !shapes[index].visible
+        if (!shapes[index].visible && sel === shapes[index]) sel = null
+        snap()
+        invalidate()
+    }
+
+    fun selectLayer(index: Int) {
+        if (index !in shapes.indices) return
+        shapes[index].visible = true
+        sel = shapes[index]
+        selNode = -1
+        invalidate()
+    }
+
+    fun moveLayer(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in shapes.indices || toIndex !in shapes.indices || fromIndex == toIndex) return
+        val item = shapes.removeAt(fromIndex)
+        shapes.add(toIndex, item)
+        snap()
+        invalidate()
+    }
+
+    fun renderShapePreview(shape: Shape, outW: Int, outH: Int): Bitmap {
+        val bm = Bitmap.createBitmap(outW.coerceAtLeast(1), outH.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bm)
+        c.drawColor(Color.WHITE)
+        val scale = minOf(outW / bw.toFloat(), outH / bh.toFloat())
+        val tx = (outW - bw * scale) / 2f
+        val ty = (outH - bh * scale) / 2f
+        c.save()
+        c.translate(tx, ty)
+        c.scale(scale, scale)
+        val prevVis = shape.visible
+        shape.visible = true
+        drawShape(c, shape)
+        shape.visible = prevVis
+        c.restore()
+        return bm
+    }
+
+    fun renderBoardBitmap(maxDim: Int = 1600): Bitmap {
+        val k = minOf(1f, maxDim / maxOf(bw, bh).toFloat())
+        val outW = (bw * k).toInt().coerceAtLeast(1)
+        val outH = (bh * k).toInt().coerceAtLeast(1)
+        val bm = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bm)
+        c.drawColor(Color.WHITE)
+        c.save()
+        c.scale(k, k)
+        sampling = true
+        for (q in shapes) drawShape(c, q)
+        sampling = false
+        c.restore()
+        return bm
+    }
+
     private fun idx(q: Shape): Int = shapes.indexOfFirst { it === q }
 
     private fun fit() {
@@ -271,7 +335,8 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     fun add(kind: Int) {
         val z = minOf(bw, bh) * 0.3f
         val c = if (kind == 1 || kind >= 20) gold else black
-        val sh = Shape(kind, (bw - z) / 2f, (bh - z) / 2f, z, z, c)
+        val name = if (kind >= 20) "3D #${shapes.size + 1}" else "Shape #${shapes.size + 1}"
+        val sh = Shape(kind, (bw - z) / 2f, (bh - z) / 2f, z, z, c, label = name)
         shapes.add(sh)
         sel = sh
         snap()
@@ -282,7 +347,16 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         val k = minOf(bw * 0.6f / b.width, bh * 0.6f / b.height)
         val w = b.width * k
         val h = b.height * k
-        val q = Shape(kind = 102, x = (bw - w) / 2f, y = (bh - h) / 2f, w = w, h = h, color = Color.WHITE, bmp = b)
+        val q = Shape(
+            kind = 102,
+            x = (bw - w) / 2f,
+            y = (bh - h) / 2f,
+            w = w,
+            h = h,
+            color = Color.WHITE,
+            bmp = b,
+            label = "Image #${shapes.size + 1}"
+        )
         shapes.add(q)
         sel = q
         snap()
@@ -300,7 +374,17 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     }
 
     fun addText(t: String) {
-        val q = Shape(kind = 101, x = bw * 0.2f, y = bh * 0.4f, w = 10f, h = 10f, color = penColor, text = t, fs = minOf(bw, bh) * 0.1f)
+        val q = Shape(
+            kind = 101,
+            x = bw * 0.2f,
+            y = bh * 0.4f,
+            w = 10f,
+            h = 10f,
+            color = penColor,
+            text = t,
+            fs = minOf(bw, bh) * 0.1f,
+            label = "Text #${shapes.size + 1}"
+        )
         measureText(q)
         shapes.add(q)
         sel = q
@@ -358,6 +442,7 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         val c = q.dup()
         c.x += 30f
         c.y += 30f
+        c.label = "${q.label.ifEmpty { "Layer" }} copy"
         c.nodes?.forEach { n ->
             n.x += 30f
             n.y += 30f
@@ -424,18 +509,18 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         snap()
     }
 
-    fun startEyedropper(cb: (Int) -> Unit) {
-        eyedrop = cb
-    }
-
     private fun hitExcept(px: Float, py: Float, ex: Shape?): Shape? {
         val bx = (px - ox) / s
         val by = (py - oy) / s
         for (i in shapes.indices.reversed()) {
             val q = shapes[i]
-            if (q === ex) continue
-            val m = if (q.kind == 100 || (q.kind == 103 && !q.closed)) 20f * dens / s else 0f
-            if (bx >= q.x - m && bx <= q.x + q.w + m && by >= q.y - m && by <= q.y + q.h + m) return q
+            if (!q.visible || q === ex) continue
+            val slop = maxOf(10f * dens / s, if (q.kind == 100 || (q.kind == 103 && !q.closed)) 24f * dens / s else 6f * dens / s)
+            val left = minOf(q.x, q.x + q.w) - slop
+            val right = maxOf(q.x, q.x + q.w) + slop
+            val top = minOf(q.y, q.y + q.h) - slop
+            val bottom = maxOf(q.y, q.y + q.h) + slop
+            if (bx in left..right && by in top..bottom) return q
         }
         return null
     }
@@ -495,7 +580,19 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             return
         }
         r.offset(-bd.left, -bd.top)
-        val res = Shape(kind = 104, x = bd.left, y = bd.top, w = bd.width(), h = bd.height(), color = a.color, alpha = a.alpha, raw = r, ow = bd.width(), oh = bd.height())
+        val res = Shape(
+            kind = 104,
+            x = bd.left,
+            y = bd.top,
+            w = bd.width(),
+            h = bd.height(),
+            color = a.color,
+            alpha = a.alpha,
+            raw = r,
+            ow = bd.width(),
+            oh = bd.height(),
+            label = "Combined #${shapes.size + 1}"
+        )
         val ia = idx(a)
         val ib = idx(b)
         shapes.removeAt(maxOf(ia, ib))
@@ -619,7 +716,11 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             msg?.invoke("Add more points first.")
             return false
         }
-        val q = Shape(kind = 103, x = 0f, y = 0f, w = 1f, h = 1f, color = penColor, sw = penW, nodes = ArrayList(bez), closed = closed)
+        val q = Shape(
+            kind = 103, x = 0f, y = 0f, w = 1f, h = 1f,
+            color = penColor, sw = penW, nodes = ArrayList(bez), closed = closed,
+            label = "Path #${shapes.size + 1}"
+        )
         NodeKit.bounds(q)
         bez.clear()
         shapes.add(q)
@@ -669,11 +770,8 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
                 nodeDrag = 0
                 if (selNode >= 0 && selNode < ns.size && ns[selNode].hasHandle()) {
                     val n = ns[selNode]
-                    if (hypot(bx - (n.x + n.ix), by - (n.y + n.iy)) < r) {
-                        nodeDrag = 2
-                    } else if (hypot(bx - (n.x + n.ox), by - (n.y + n.oy)) < r) {
-                        nodeDrag = 3
-                    }
+                    if (hypot(bx - (n.x + n.ix), by - (n.y + n.iy)) < r) nodeDrag = 2
+                    else if (hypot(bx - (n.x + n.ox), by - (n.y + n.oy)) < r) nodeDrag = 3
                 }
                 if (nodeDrag == 0) {
                     val i = ns.indexOfFirst { hypot(bx - it.x, by - it.y) < r }
@@ -690,18 +788,11 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
                 if (nodeDrag == 0 || selNode < 0 || selNode >= ns.size) return false
                 val n = ns[selNode]
                 if (nodeDrag == 1) {
-                    n.x = bx
-                    n.y = by
+                    n.x = bx; n.y = by
                 } else if (nodeDrag == 2) {
-                    n.ix = bx - n.x
-                    n.iy = by - n.y
-                    n.ox = -n.ix
-                    n.oy = -n.iy
+                    n.ix = bx - n.x; n.iy = by - n.y; n.ox = -n.ix; n.oy = -n.iy
                 } else {
-                    n.ox = bx - n.x
-                    n.oy = by - n.y
-                    n.ix = -n.ox
-                    n.iy = -n.oy
+                    n.ox = bx - n.x; n.oy = by - n.y; n.ix = -n.ox; n.iy = -n.oy
                 }
                 NodeKit.bounds(q)
                 moved = true
@@ -728,13 +819,9 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         for (n in ns) {
             n.x = q.x + (n.x - q.x) * sx
             n.y = q.y + (n.y - q.y) * sy
-            n.ix *= sx
-            n.ox *= sx
-            n.iy *= sy
-            n.oy *= sy
+            n.ix *= sx; n.ox *= sx; n.iy *= sy; n.oy *= sy
         }
-        q.w = nw
-        q.h = nh
+        q.w = nw; q.h = nh
     }
 
     private fun drawNodeShape(c: Canvas, q: Shape) {
@@ -798,7 +885,7 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     private fun nearHandle(q: Shape, px: Float, py: Float): Boolean {
         val sx = ox + (q.x + q.w) * s
         val sy = oy + (q.y + q.h) * s
-        return hypot(px - sx, py - sy) < 28f * dens
+        return hypot(px - sx, py - sy) < 34f * dens
     }
 
     private fun addPt(px: Float, py: Float) {
@@ -806,21 +893,16 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         val by = (py - oy) / s
         val n = cur.size
         if (n >= 2 && hypot(bx - cur[n - 2], by - cur[n - 1]) < 2f / s) return
-        cur.add(bx)
-        cur.add(by)
+        cur.add(bx); cur.add(by)
     }
 
     private fun finishStroke() {
         if (cur.size >= 6) {
-            var minX = Float.MAX_VALUE
-            var minY = Float.MAX_VALUE
-            var maxX = -Float.MAX_VALUE
-            var maxY = -Float.MAX_VALUE
+            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
             for (i in 0 until cur.size step 2) {
-                minX = minOf(minX, cur[i])
-                maxX = maxOf(maxX, cur[i])
-                minY = minOf(minY, cur[i + 1])
-                maxY = maxOf(maxY, cur[i + 1])
+                minX = minOf(minX, cur[i]); maxX = maxOf(maxX, cur[i])
+                minY = minOf(minY, cur[i + 1]); maxY = maxOf(maxY, cur[i + 1])
             }
             val w = maxOf(1f, maxX - minX)
             val h = maxOf(1f, maxY - minY)
@@ -829,7 +911,10 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
                 arr[i] = (cur[i] - minX) / w
                 arr[i + 1] = (cur[i + 1] - minY) / h
             }
-            val q = Shape(kind = 100, x = minX, y = minY, w = w, h = h, color = penColor, pts = arr, sw = penW)
+            val q = Shape(
+                kind = 100, x = minX, y = minY, w = w, h = h,
+                color = penColor, pts = arr, sw = penW, label = "Stroke #${shapes.size + 1}"
+            )
             shapes.add(q)
             sel = q
             snap()
@@ -845,61 +930,23 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         fun px(i: Int): Float = q.x + a[2 * i] * q.w
         fun py(i: Int): Float = q.y + a[2 * i + 1] * q.h
         p.moveTo(px(0), py(0))
-        for (i in 1 until n - 1) {
-            p.quadTo(px(i), py(i), (px(i) + px(i + 1)) / 2f, (py(i) + py(i + 1)) / 2f)
-        }
+        for (i in 1 until n - 1) p.quadTo(px(i), py(i), (px(i) + px(i + 1)) / 2f, (py(i) + py(i + 1)) / 2f)
         p.lineTo(px(n - 1), py(n - 1))
         return p
     }
 
-    private fun sampleAt(e: MotionEvent) {
-        sampling = true
-        val bm = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        draw(Canvas(bm))
-        sampling = false
-        val px = e.x.toInt().coerceIn(0, width - 1)
-        val py = e.y.toInt().coerceIn(0, height - 1)
-        val col = bm.getPixel(px, py) or (0xFF shl 24)
-        bm.recycle()
-        val cb = eyedrop
-        eyedrop = null
-        cb?.invoke(col)
-        invalidate()
-    }
-
     private fun penTouch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                cur.clear()
-                addPt(e.x, e.y)
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (e.pointerCount == 1) {
-                    addPt(e.x, e.y)
-                    invalidate()
-                    return true
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                finishStroke()
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                cur.clear()
-            }
+            MotionEvent.ACTION_DOWN -> { cur.clear(); addPt(e.x, e.y); invalidate(); return true }
+            MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1) { addPt(e.x, e.y); invalidate(); return true }
+            MotionEvent.ACTION_UP -> { finishStroke(); invalidate(); return true }
+            MotionEvent.ACTION_POINTER_DOWN -> cur.clear()
         }
         return false
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         scaler.onTouchEvent(e)
-        if (eyedrop != null) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) sampleAt(e)
-            return true
-        }
         if (pendingOp != 0) {
             if (e.actionMasked == MotionEvent.ACTION_UP) finishOp(e)
             return true
@@ -909,11 +956,9 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         if (editMode && editTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lx = e.x
-                ly = e.y
-                moved = false
+                lx = e.x; ly = e.y; moved = false
                 val q = sel
-                if (q != null && !editMode && nearHandle(q, e.x, e.y)) {
+                if (q != null && q.visible && !editMode && nearHandle(q, e.x, e.y)) {
                     mode = 2
                 } else {
                     val h = hit(e.x, e.y)
@@ -932,31 +977,24 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
                 if (e.pointerCount >= 2) {
                     val mx = (e.getX(0) + e.getX(1)) / 2f
                     val my = (e.getY(0) + e.getY(1)) / 2f
-                    ox += mx - lx
-                    oy += my - ly
-                    lx = mx
-                    ly = my
+                    ox += mx - lx; oy += my - ly; lx = mx; ly = my
                     invalidate()
                 } else {
                     val q = sel
                     if (q != null && mode != 0) {
                         dragSelected(q, (e.x - lx) / s, (e.y - ly) / s)
-                        moved = true
-                        lx = e.x
-                        ly = e.y
+                        moved = true; lx = e.x; ly = e.y
                         invalidate()
                     }
                 }
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val i = if (e.actionIndex == 0) 1 else 0
-                lx = e.getX(i)
-                ly = e.getY(i)
+                lx = e.getX(i); ly = e.getY(i)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (moved && mode != 0) snap()
-                mode = 0
-                moved = false
+                mode = 0; moved = false
             }
         }
         return true
@@ -964,126 +1002,181 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
 
     private fun dragSelected(q: Shape, dx: Float, dy: Float) {
         if (mode == 1) {
-            q.x += dx
-            q.y += dy
-            q.nodes?.forEach { n ->
-                n.x += dx
-                n.y += dy
-            }
+            q.x += dx; q.y += dy
+            q.nodes?.forEach { n -> n.x += dx; n.y += dy }
             return
         }
         val b = q.bmp
-        if (q.kind == 103) {
-            scaleNodes(q, dx, dy)
-        } else if (q.kind == 101) {
-            q.fs = maxOf(8f, q.fs + dy)
-            measureText(q)
-        } else if (q.kind == 102 && b != null) {
-            q.w = maxOf(10f, q.w + dx)
-            q.h = q.w * b.height / b.width
-        } else {
-            q.w = maxOf(10f, q.w + dx)
-            q.h = maxOf(10f, q.h + dy)
+        when {
+            q.kind == 103 -> scaleNodes(q, dx, dy)
+            q.kind == 101 -> { q.fs = maxOf(8f, q.fs + dy); measureText(q) }
+            q.kind == 102 && b != null -> { q.w = maxOf(10f, q.w + dx); q.h = q.w * b.height / b.width }
+            else -> { q.w = maxOf(10f, q.w + dx); q.h = maxOf(10f, q.h + dy) }
         }
     }
 
     private fun drawShape(c: Canvas, q: Shape) {
-        if (q.kind < 10) {
-            paint.style = Paint.Style.FILL
-            paint.color = q.color
-            paint.alpha = q.alpha
-            ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, path)
-            val rounded = q.curve > 0f && q.kind != 1
-            paint.pathEffect = if (rounded) CornerPathEffect(q.curve * minOf(q.w, q.h) / 2f) else null
-            c.drawPath(path, paint)
-            paint.pathEffect = null
-        } else if (q.kind in 20..26) {
-            val lv = c.saveLayerAlpha(q.x, q.y, q.x + q.w, q.y + q.h, q.alpha)
-            Solids.draw(c, q.kind - 20, q.x, q.y, q.w, q.h, q.color, paint)
-            c.restoreToCount(lv)
-        } else if (q.kind == 100) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = q.sw
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = q.color
-            paint.alpha = q.alpha
-            c.drawPath(penPath(q), paint)
-            paint.strokeCap = Paint.Cap.BUTT
-        } else if (q.kind == 101) {
-            tp.textSize = q.fs
-            tp.typeface = if (q.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            tp.color = q.color
-            tp.alpha = q.alpha
-            val lines = q.text.split("\n")
-            for (i in lines.indices) {
-                c.drawText(lines[i], q.x, q.y + q.fs * 0.9f + i * q.fs * 1.2f, tp)
+        if (!q.visible) return
+        when {
+            q.kind < 10 -> {
+                paint.style = Paint.Style.FILL; paint.color = q.color; paint.alpha = q.alpha
+                ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, path)
+                val rounded = q.curve > 0f && q.kind != 1
+                paint.pathEffect = if (rounded) CornerPathEffect(q.curve * minOf(q.w, q.h) / 2f) else null
+                c.drawPath(path, paint)
+                paint.pathEffect = null
             }
-        } else if (q.kind == 103) {
-            drawNodeShape(c, q)
-        } else if (q.kind == 104) {
-            drawRaw(c, q)
-        } else if (q.kind == 102) {
-            val b = q.bmp
-            if (b != null) {
-                paint.style = Paint.Style.FILL
-                paint.alpha = q.alpha
-                paint.isFilterBitmap = true
-                c.drawBitmap(b, null, RectF(q.x, q.y, q.x + q.w, q.y + q.h), paint)
+            q.kind in 20..26 -> {
+                val lv = c.saveLayerAlpha(q.x, q.y, q.x + q.w, q.y + q.h, q.alpha)
+                Solids.draw(c, q.kind - 20, q.x, q.y, q.w, q.h, q.color, paint)
+                c.restoreToCount(lv)
+            }
+            q.kind == 100 -> {
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = q.sw
+                paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
+                paint.color = q.color; paint.alpha = q.alpha
+                c.drawPath(penPath(q), paint)
+                paint.strokeCap = Paint.Cap.BUTT
+            }
+            q.kind == 101 -> {
+                tp.textSize = q.fs
+                tp.typeface = if (q.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                tp.color = q.color; tp.alpha = q.alpha
+                val lines = q.text.split("\n")
+                for (i in lines.indices) c.drawText(lines[i], q.x, q.y + q.fs * 0.9f + i * q.fs * 1.2f, tp)
+            }
+            q.kind == 103 -> drawNodeShape(c, q)
+            q.kind == 104 -> drawRaw(c, q)
+            q.kind == 102 -> {
+                val b = q.bmp
+                if (b != null) {
+                    paint.style = Paint.Style.FILL; paint.alpha = q.alpha; paint.isFilterBitmap = true
+                    c.drawBitmap(b, null, RectF(q.x, q.y, q.x + q.w, q.y + q.h), paint)
+                }
             }
         }
     }
 
     private fun drawSelection(c: Canvas, q: Shape) {
-        paint.alpha = 255
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f / s
-        paint.color = gold
+        if (!q.visible) return
+        paint.alpha = 255; paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f / s; paint.color = gold
         c.drawRect(q.x, q.y, q.x + q.w, q.y + q.h, paint)
-        val hs = 7f * dens / s
-        val cx = q.x + q.w
-        val cy = q.y + q.h
-        paint.style = Paint.Style.FILL
-        paint.color = gold
+        val hs = 8f * dens / s
+        val cx = q.x + q.w; val cy = q.y + q.h
+        paint.style = Paint.Style.FILL; paint.color = gold
         c.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2f / s
-        paint.color = black
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f / s; paint.color = black
         c.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, paint)
     }
 
     override fun onDraw(c: Canvas) {
         c.drawColor(black)
         c.save()
-        c.translate(ox, oy)
-        c.scale(s, s)
-        paint.style = Paint.Style.FILL
-        paint.pathEffect = null
-        paint.shader = null
-        paint.alpha = 255
-        paint.color = Color.WHITE
+        c.translate(ox, oy); c.scale(s, s)
+        paint.style = Paint.Style.FILL; paint.pathEffect = null; paint.shader = null; paint.alpha = 255; paint.color = Color.WHITE
         c.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
         for (q in shapes) drawShape(c, q)
         if (cur.size >= 4) {
-            path.reset()
-            path.moveTo(cur[0], cur[1])
+            path.reset(); path.moveTo(cur[0], cur[1])
             for (i in 2 until cur.size step 2) path.lineTo(cur[i], cur[i + 1])
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = penW
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = penColor
-            paint.alpha = 255
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = penW
+            paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
+            paint.color = penColor; paint.alpha = 255
             c.drawPath(path, paint)
             paint.strokeCap = Paint.Cap.BUTT
         }
         if (bezierMode && bez.isNotEmpty()) drawNodes(c, bez, false, bez.size - 1)
         val q = sel
-        if (q != null && !sampling) {
+        if (q != null && q.visible && !sampling) {
             val ns = q.nodes
             if (editMode && q.kind == 103 && ns != null) drawNodes(c, ns, q.closed, selNode) else drawSelection(c, q)
         }
         c.restore()
+    }
+}
+
+class EyedropperStageView(
+    ctx: Context,
+    private val baseBitmap: Bitmap,
+    private val onSample: (Int) -> Unit
+) : View(ctx) {
+    private var normX = 0.5f
+    private var normY = 0.5f
+    private var sampledColor = Color.WHITE
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gold = Color.parseColor("#C9A227")
+    private val black = Color.parseColor("#0A0A0A")
+    private val dst = RectF()
+    private val density = resources.displayMetrics.density
+
+    init {
+        recomputeColor()
+    }
+
+    private fun computeImageRect(rect: RectF) {
+        val pad = 16f * density
+        val availW = (width - pad * 2f).coerceAtLeast(1f)
+        val availH = (height - pad * 2f).coerceAtLeast(1f)
+        val k = minOf(availW / baseBitmap.width, availH / baseBitmap.height)
+        val w = baseBitmap.width * k
+        val h = baseBitmap.height * k
+        val l = (width - w) / 2f
+        val t = (height - h) / 2f
+        rect.set(l, t, l + w, t + h)
+    }
+
+    private fun recomputeColor() {
+        val px = (normX * (baseBitmap.width - 1)).toInt().coerceIn(0, baseBitmap.width - 1)
+        val py = (normY * (baseBitmap.height - 1)).toInt().coerceIn(0, baseBitmap.height - 1)
+        sampledColor = baseBitmap.getPixel(px, py) or (0xFF shl 24)
+        onSample(sampledColor)
+    }
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(black)
+        if (width == 0 || height == 0) return
+        computeImageRect(dst)
+
+        paint.style = Paint.Style.FILL
+        paint.alpha = 255
+        paint.isFilterBitmap = true
+        c.drawBitmap(baseBitmap, null, dst, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f * density
+        paint.color = gold
+        c.drawRect(dst, paint)
+
+        val lx = dst.left + normX * dst.width()
+        val ly = dst.top + normY * dst.height()
+        val radius = 34f * density
+
+        paint.style = Paint.Style.FILL
+        paint.color = sampledColor
+        c.drawCircle(lx, ly, radius, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3.5f * density
+        paint.color = gold
+        c.drawCircle(lx, ly, radius, paint)
+
+        paint.strokeWidth = 1.5f * density
+        paint.color = Color.WHITE
+        c.drawCircle(lx, ly, radius - 4f * density, paint)
+
+        val ch = 7f * density
+        c.drawLine(lx - ch, ly, lx + ch, ly, paint)
+        c.drawLine(lx, ly - ch, lx, ly + ch, paint)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (width == 0 || height == 0) return true
+        computeImageRect(dst)
+        normX = ((e.x - dst.left) / dst.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        normY = ((e.y - dst.top) / dst.height().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        recomputeColor()
+        invalidate()
+        return true
     }
 }
 
