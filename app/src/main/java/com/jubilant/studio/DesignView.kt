@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.CornerPathEffect
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -21,7 +22,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-// kinds: 0-9 flat shapes, 20-26 solids, 100 pen, 101 text, 102 image
+// kinds: 0-9 flat shapes, 20-26 solids, 100 pen, 101 text, 102 image, 103 node path, 104 combined shape
 data class Shape(
     var kind: Int,
     var x: Float,
@@ -36,7 +37,12 @@ data class Shape(
     var text: String = "",
     var fs: Float = 60f,
     var bold: Boolean = true,
-    var bmp: Bitmap? = null
+    var bmp: Bitmap? = null,
+    var nodes: ArrayList<Node>? = null,
+    var closed: Boolean = true,
+    var raw: Path? = null,
+    var ow: Float = 1f,
+    var oh: Float = 1f
 )
 
 object ShapePaths {
@@ -191,6 +197,13 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     private var moved = false
     private var eyedrop: ((Int) -> Unit)? = null
     private var sampling = false
+    var bezierMode = false
+    var editMode = false
+    var msg: ((String) -> Unit)? = null
+    private var pendingOp = 0
+    private var selNode = -1
+    private var nodeDrag = 0
+    private val bez = ArrayList<Node>()
     private val dens = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -215,14 +228,15 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
     })
 
     private fun snap() {
-        hist.add(shapes.map { it.copy() })
+        hist.add(shapes.map { it.dup() })
         if (hist.size > 40) hist.removeAt(0)
         redoList.clear()
     }
 
     private fun restore(list: List<Shape>) {
-        shapes = ArrayList(list.map { it.copy() })
+        shapes = ArrayList(list.map { it.dup() })
         sel = null
+        selNode = -1
         invalidate()
     }
 
@@ -341,7 +355,13 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
 
     fun duplicate() {
         val q = sel ?: return
-        val c = q.copy(x = q.x + 30f, y = q.y + 30f)
+        val c = q.dup()
+        c.x += 30f
+        c.y += 30f
+        c.nodes?.forEach { n ->
+            n.x += 30f
+            n.y += 30f
+        }
         shapes.add(c)
         sel = c
         snap()
@@ -408,15 +428,371 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         eyedrop = cb
     }
 
-    private fun hit(px: Float, py: Float): Shape? {
+    private fun hitExcept(px: Float, py: Float, ex: Shape?): Shape? {
         val bx = (px - ox) / s
         val by = (py - oy) / s
         for (i in shapes.indices.reversed()) {
             val q = shapes[i]
-            val m = if (q.kind == 100) 20f * dens / s else 0f
+            if (q === ex) continue
+            val m = if (q.kind == 100 || (q.kind == 103 && !q.closed)) 20f * dens / s else 0f
             if (bx >= q.x - m && bx <= q.x + q.w + m && by >= q.y - m && by <= q.y + q.h + m) return q
         }
         return null
+    }
+
+    private fun hit(px: Float, py: Float): Shape? = hitExcept(px, py, null)
+
+    fun hasSel(): Boolean = sel != null
+
+    fun startOp(op: Int) {
+        if (sel == null) {
+            msg?.invoke("Select the first shape.")
+            return
+        }
+        pendingOp = op
+    }
+
+    private fun absPath(q: Shape): Path? {
+        val p = Path()
+        if (q.kind < 10) {
+            ShapePaths.build(q.kind, q.x, q.y, q.w, q.h, p)
+            return p
+        }
+        if (q.kind == 103 && q.closed) return NodeKit.path(q)
+        if (q.kind == 104) {
+            val r = q.raw ?: return null
+            val m = Matrix()
+            m.postScale(q.w / q.ow, q.h / q.oh)
+            m.postTranslate(q.x, q.y)
+            r.transform(m, p)
+            return p
+        }
+        return null
+    }
+
+    private fun finishOp(e: MotionEvent) {
+        val a = sel
+        val op = pendingOp
+        pendingOp = 0
+        val b = hitExcept(e.x, e.y, a)
+        if (a == null || b == null) {
+            msg?.invoke("Tap a second shape that overlaps the first.")
+            return
+        }
+        val pa = absPath(a)
+        val pb = absPath(b)
+        if (pa == null || pb == null) {
+            msg?.invoke("Only flat and node shapes can be combined.")
+            return
+        }
+        val r = Path(pa)
+        val kind = if (op == 1) Path.Op.UNION else if (op == 2) Path.Op.DIFFERENCE else Path.Op.INTERSECT
+        val ok = r.op(pb, kind)
+        val bd = RectF()
+        r.computeBounds(bd, true)
+        if (!ok || bd.width() < 1f || bd.height() < 1f) {
+            msg?.invoke("Nothing left. Do the shapes overlap?")
+            return
+        }
+        r.offset(-bd.left, -bd.top)
+        val res = Shape(kind = 104, x = bd.left, y = bd.top, w = bd.width(), h = bd.height(), color = a.color, alpha = a.alpha, raw = r, ow = bd.width(), oh = bd.height())
+        val ia = idx(a)
+        val ib = idx(b)
+        shapes.removeAt(maxOf(ia, ib))
+        shapes.removeAt(minOf(ia, ib))
+        shapes.add(minOf(ia, ib), res)
+        sel = res
+        snap()
+        invalidate()
+    }
+
+    fun enterNodeEdit(): Boolean {
+        val q = sel
+        if (q == null) {
+            msg?.invoke("Select a shape first.")
+            return false
+        }
+        if (q.kind != 103) {
+            val wasPen = q.kind == 100
+            val ns = NodeKit.toNodes(q)
+            if (ns == null) {
+                msg?.invoke("This item can't be edited as nodes.")
+                return false
+            }
+            q.nodes = ns
+            q.closed = !wasPen
+            q.kind = 103
+            q.curve = 0f
+            NodeKit.bounds(q)
+            snap()
+        }
+        editMode = true
+        selNode = -1
+        invalidate()
+        return true
+    }
+
+    private fun nodeShape(): Shape? {
+        val q = sel
+        val ns = q?.nodes
+        if (q == null || ns == null || q.kind != 103) {
+            msg?.invoke("Open the Node editor on a shape first.")
+            return null
+        }
+        if (selNode < 0 || selNode >= ns.size) {
+            msg?.invoke("Tap a node first.")
+            return null
+        }
+        return q
+    }
+
+    fun nodeAdd() {
+        val q = nodeShape() ?: return
+        val ns = q.nodes ?: return
+        if (NodeKit.split(ns, selNode, q.closed)) {
+            selNode += 1
+            NodeKit.bounds(q)
+            snap()
+            invalidate()
+        } else {
+            msg?.invoke("This node has no next segment.")
+        }
+    }
+
+    fun nodeDelete() {
+        val q = nodeShape() ?: return
+        val ns = q.nodes ?: return
+        if (ns.size <= (if (q.closed) 3 else 2)) {
+            msg?.invoke("Not enough nodes left to delete one.")
+            return
+        }
+        ns.removeAt(selNode)
+        selNode = -1
+        NodeKit.bounds(q)
+        snap()
+        invalidate()
+    }
+
+    fun nodeSmooth() {
+        val q = nodeShape() ?: return
+        val ns = q.nodes ?: return
+        NodeKit.smooth(ns, selNode, q.closed)
+        snap()
+        invalidate()
+    }
+
+    fun nodeCorner() {
+        val q = nodeShape() ?: return
+        val ns = q.nodes ?: return
+        val n = ns[selNode]
+        n.ix = 0f
+        n.iy = 0f
+        n.ox = 0f
+        n.oy = 0f
+        snap()
+        invalidate()
+    }
+
+    fun nodeToggleClosed() {
+        val q = sel
+        val ns = q?.nodes
+        if (q == null || ns == null || q.kind != 103) {
+            msg?.invoke("Open the Node editor on a shape first.")
+            return
+        }
+        if (!q.closed && ns.size < 3) {
+            msg?.invoke("Add at least 3 nodes to close a path.")
+            return
+        }
+        q.closed = !q.closed
+        snap()
+        invalidate()
+    }
+
+    fun bezierUndo() {
+        if (bez.isNotEmpty()) bez.removeAt(bez.size - 1)
+        invalidate()
+    }
+
+    fun bezierFinish(closed: Boolean): Boolean {
+        if (bez.size < (if (closed) 3 else 2)) {
+            msg?.invoke("Add more points first.")
+            return false
+        }
+        val q = Shape(kind = 103, x = 0f, y = 0f, w = 1f, h = 1f, color = penColor, sw = penW, nodes = ArrayList(bez), closed = closed)
+        NodeKit.bounds(q)
+        bez.clear()
+        shapes.add(q)
+        sel = q
+        snap()
+        invalidate()
+        return true
+    }
+
+    private fun bezierTouch(e: MotionEvent): Boolean {
+        if (e.pointerCount > 1) return false
+        val bx = (e.x - ox) / s
+        val by = (e.y - oy) / s
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                bez.add(Node(bx, by))
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val n = bez.lastOrNull() ?: return true
+                val dx = bx - n.x
+                val dy = by - n.y
+                if (hypot(dx, dy) > 8f * dens / s) {
+                    n.ox = dx
+                    n.oy = dy
+                    n.ix = -dx
+                    n.iy = -dy
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> return true
+        }
+        return false
+    }
+
+    private fun editTouch(e: MotionEvent): Boolean {
+        val q = sel
+        val ns = q?.nodes
+        if (q == null || ns == null || q.kind != 103 || e.pointerCount > 1) return false
+        val bx = (e.x - ox) / s
+        val by = (e.y - oy) / s
+        val r = 24f * dens / s
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                nodeDrag = 0
+                if (selNode >= 0 && selNode < ns.size && ns[selNode].hasHandle()) {
+                    val n = ns[selNode]
+                    if (hypot(bx - (n.x + n.ix), by - (n.y + n.iy)) < r) {
+                        nodeDrag = 2
+                    } else if (hypot(bx - (n.x + n.ox), by - (n.y + n.oy)) < r) {
+                        nodeDrag = 3
+                    }
+                }
+                if (nodeDrag == 0) {
+                    val i = ns.indexOfFirst { hypot(bx - it.x, by - it.y) < r }
+                    if (i >= 0) {
+                        selNode = i
+                        nodeDrag = 1
+                    }
+                }
+                moved = false
+                invalidate()
+                return nodeDrag != 0
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (nodeDrag == 0 || selNode < 0 || selNode >= ns.size) return false
+                val n = ns[selNode]
+                if (nodeDrag == 1) {
+                    n.x = bx
+                    n.y = by
+                } else if (nodeDrag == 2) {
+                    n.ix = bx - n.x
+                    n.iy = by - n.y
+                    n.ox = -n.ix
+                    n.oy = -n.iy
+                } else {
+                    n.ox = bx - n.x
+                    n.oy = by - n.y
+                    n.ix = -n.ox
+                    n.iy = -n.oy
+                }
+                NodeKit.bounds(q)
+                moved = true
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (nodeDrag == 0) return false
+                if (moved) snap()
+                nodeDrag = 0
+                moved = false
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun scaleNodes(q: Shape, dx: Float, dy: Float) {
+        val ns = q.nodes ?: return
+        val nw = maxOf(10f, q.w + dx)
+        val nh = maxOf(10f, q.h + dy)
+        val sx = nw / q.w
+        val sy = nh / q.h
+        for (n in ns) {
+            n.x = q.x + (n.x - q.x) * sx
+            n.y = q.y + (n.y - q.y) * sy
+            n.ix *= sx
+            n.ox *= sx
+            n.iy *= sy
+            n.oy *= sy
+        }
+        q.w = nw
+        q.h = nh
+    }
+
+    private fun drawNodeShape(c: Canvas, q: Shape) {
+        val pth = NodeKit.path(q)
+        paint.color = q.color
+        paint.alpha = q.alpha
+        if (q.closed) {
+            paint.style = Paint.Style.FILL
+            c.drawPath(pth, paint)
+        } else {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = q.sw
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            c.drawPath(pth, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+        }
+    }
+
+    private fun drawRaw(c: Canvas, q: Shape) {
+        val r = q.raw ?: return
+        c.save()
+        c.translate(q.x, q.y)
+        c.scale(q.w / q.ow, q.h / q.oh)
+        paint.style = Paint.Style.FILL
+        paint.color = q.color
+        paint.alpha = q.alpha
+        c.drawPath(r, paint)
+        c.restore()
+    }
+
+    private fun drawNodes(c: Canvas, ns: List<Node>, closed: Boolean, hi: Int) {
+        val k = 1f / s
+        paint.alpha = 255
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f * k * dens
+        paint.color = gold
+        c.drawPath(NodeKit.pathOf(ns, closed), paint)
+        for (i in ns.indices) {
+            val n = ns[i]
+            val smooth = n.hasHandle()
+            if (i == hi && smooth) {
+                paint.style = Paint.Style.STROKE
+                paint.color = gold
+                c.drawLine(n.x + n.ix, n.y + n.iy, n.x + n.ox, n.y + n.oy, paint)
+                paint.style = Paint.Style.FILL
+                c.drawCircle(n.x + n.ix, n.y + n.iy, 5f * dens * k, paint)
+                c.drawCircle(n.x + n.ox, n.y + n.oy, 5f * dens * k, paint)
+            }
+            val r = 6f * dens * k
+            paint.style = Paint.Style.FILL
+            paint.color = if (i == hi) gold else Color.WHITE
+            if (smooth) c.drawCircle(n.x, n.y, r, paint) else c.drawRect(n.x - r, n.y - r, n.x + r, n.y + r, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f * k * dens
+            paint.color = black
+            if (smooth) c.drawCircle(n.x, n.y, r, paint) else c.drawRect(n.x - r, n.y - r, n.x + r, n.y + r, paint)
+        }
     }
 
     private fun nearHandle(q: Shape, px: Float, py: Float): Boolean {
@@ -524,17 +900,24 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             if (e.actionMasked == MotionEvent.ACTION_UP) sampleAt(e)
             return true
         }
+        if (pendingOp != 0) {
+            if (e.actionMasked == MotionEvent.ACTION_UP) finishOp(e)
+            return true
+        }
         if (penMode && penTouch(e)) return true
+        if (bezierMode && bezierTouch(e)) return true
+        if (editMode && editTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lx = e.x
                 ly = e.y
                 moved = false
                 val q = sel
-                if (q != null && nearHandle(q, e.x, e.y)) {
+                if (q != null && !editMode && nearHandle(q, e.x, e.y)) {
                     mode = 2
                 } else {
                     val h = hit(e.x, e.y)
+                    if (h !== q) selNode = -1
                     sel = h
                     mode = if (h != null) 1 else 0
                 }
@@ -583,10 +966,16 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
         if (mode == 1) {
             q.x += dx
             q.y += dy
+            q.nodes?.forEach { n ->
+                n.x += dx
+                n.y += dy
+            }
             return
         }
         val b = q.bmp
-        if (q.kind == 101) {
+        if (q.kind == 103) {
+            scaleNodes(q, dx, dy)
+        } else if (q.kind == 101) {
             q.fs = maxOf(8f, q.fs + dy)
             measureText(q)
         } else if (q.kind == 102 && b != null) {
@@ -630,6 +1019,10 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             for (i in lines.indices) {
                 c.drawText(lines[i], q.x, q.y + q.fs * 0.9f + i * q.fs * 1.2f, tp)
             }
+        } else if (q.kind == 103) {
+            drawNodeShape(c, q)
+        } else if (q.kind == 104) {
+            drawRaw(c, q)
         } else if (q.kind == 102) {
             val b = q.bmp
             if (b != null) {
@@ -684,8 +1077,12 @@ class DesignView(ctx: Context, private val bw: Int, private val bh: Int) : View(
             c.drawPath(path, paint)
             paint.strokeCap = Paint.Cap.BUTT
         }
+        if (bezierMode && bez.isNotEmpty()) drawNodes(c, bez, false, bez.size - 1)
         val q = sel
-        if (q != null && !sampling) drawSelection(c, q)
+        if (q != null && !sampling) {
+            val ns = q.nodes
+            if (editMode && q.kind == 103 && ns != null) drawNodes(c, ns, q.closed, selNode) else drawSelection(c, q)
+        }
         c.restore()
     }
 }
